@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nuron — Insondek Suniy Intelekt</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,sans-serif;}
+body{background:#f0f2f5;}
+.app{max-width:600px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;background:#fff;box-shadow:0 0 15px rgba(0,0,0,0.1);}
+.header{background:linear-gradient(90deg,#0b5ed7,#0d6efd);color:#fff;padding:15px;text-align:center;font-weight:bold;font-size:1.2em;}
+.chat{flex:1;padding:12px;overflow-y:auto;background:#e9ecef;}
+.user,.bot{max-width:80%;margin:8px 0;padding:10px;border-radius:12px;word-break:break-word;animation:fadeIn 0.3s ease;}
+.user{background:#0b5ed7;color:#fff;margin-left:auto;}
+.bot{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,0.1);}
+.input-area{display:flex;gap:6px;padding:10px;background:#fff;border-top:1px solid #ccc;}
+.input-area input{flex:1;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:6px;}
+.input-area button{padding:10px;cursor:pointer;background:#0b5ed7;color:white;border:none;border-radius:6px;transition:0.2s;}
+.input-area button:hover{background:#0747a6;}
+#camera{width:100%;max-height:220px;display:none;margin-top:6px;border-radius:6px;}
+.typing{font-style:italic;opacity:0.7;color:#666;font-size:13px;}
+.small{font-size:13px;color:#555;margin-top:4px;}
+@keyframes fadeIn{0%{opacity:0;}100%{opacity:1;}}
+</style>
+</head>
+<body>
+
+<div class="app">
+    <div class="header">🤖 Nuron — Insondek Suniy Intelekt</div>
+    <div class="chat" id="chat">
+        <div class="bot">Assalomu alaykum! Men <b>Nuron</b> 🤖. Matematikadan yordam kerakmi yoki shunchaki suhbatlashamizmi?</div>
+    </div>
+    <video id="camera" autoplay></video>
+    <div class="input-area">
+        <button onclick="openFile()">➕</button>
+        <button onclick="openCamera()">📷</button>
+        <input id="userInput" placeholder="Masalan: 10+233 yoki: Salom, qalesan?">
+        <button onclick="sendMessage()">➤</button>
+    </div>
+    <input type="file" id="fileInput" accept="image/*" hidden>
+</div>
+
+
+
+<script>
+// --- UTILITIES ---
+const chat = document.getElementById("chat");
+const input = document.getElementById("userInput");
+
+function pick(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+function escapeHtml(str){
+    return String(str)
+        .replace(/&/g,'&amp;')
+        .replace(/</g,'&lt;')
+        .replace(/>/g,'&gt;');
+}
+function appendUser(text){
+    chat.innerHTML += `<div class="user">${escapeHtml(text)}</div>`;
+    chat.scrollTop = chat.scrollHeight;
+}
+function appendBot(html){
+    chat.innerHTML += `<div class="bot">${html}</div>`;
+    chat.scrollTop = chat.scrollHeight;
+}
+function appendTyping(){
+    chat.innerHTML += `<div class="bot typing" id="typing">… yozmoqda</div>`;
+    chat.scrollTop = chat.scrollHeight;
+}
+function removeTyping(){
+    const t = document.getElementById("typing");
+    if(t) t.remove();
+}
+
+// --- MATH ---
+function detectMathCandidate(s){
+    if(!s) return null;
+    if(/[0-9]/.test(s) && /[+\-*/^=xX]/.test(s)) return s;
+    return null;
+}
+function sanitizeExpression(exp){
+    return exp
+        .replace(/\s+/g,"")
+        .replace(/x/gi,"*")
+        .replace(/\^/g,"**")
+        .replace(/√/g,"Math.sqrt");
+}
+function safeEval(expr){
+    return Function('"use strict";return ('+expr+')')();
+}
+
+// --- INTENT ANALYSIS ---
+function analyzeIntent(text){
+    const t = text.toLowerCase();
+
+    const insults = ["ahmoq","jinni","tentak","idiot","stupid","so'kin","harom"];
+    if(insults.some(w=>t.includes(w))) return {intent:"insult"};
+
+    if(["salom","assalomu","hello","hi","hey"].some(w=>t.includes(w)))
+        return {intent:"greeting"};
+
+    if(["qalesan","qalaysan","qalay","yaxshimisan"].some(w=>t.includes(w)))
+        return {intent:"howareyou"};
+
+    if(t.includes("isming") || t.includes("ismin nima"))
+        return {intent:"ask_name"};
+
+    if(t.includes("kim yaratgan") || t.includes("seni kim yaratdi"))
+        return {intent:"ask_creator"};
+
+    if(t.includes("yiling") || t.includes("tugilgan"))
+        return {intent:"ask_birth"};
+
+    if(t.includes("qayerda") || t.includes("qayerdansan"))
+        return {intent:"ask_location"};
+
+    if(t.includes("haqingda") || t.includes("ozing haqida"))
+        return {intent:"about"};
+
+    const math = detectMathCandidate(text);
+    if(math) return {intent:"math", expression:math};
+
+    return {intent:"unknown"};
+}
+
+// --- RESPONSE ---
+function generateResponse(obj){
+    switch(obj.intent){
+
+        case "insult":
+            return "Men haqoratli so‘zlarni o‘qiy olmayman :)";
+
+        case "greeting":
+            return "Salom 😊 Qanday yordam bera olaman?";
+
+        case "howareyou":
+            return "Yaxshiman 😄 Siz yaxshimisiz?";
+
+        case "ask_name":
+            return "Mening ismim <b>Nuron</b> 🤖";
+
+        case "ask_creator":
+            return "Meni yaratgan inson <b>Azamatov Azizbek</b> 👨‍💻";
+
+        case "ask_birth":
+            return "Mening yaratilgan sanam: <b>02.08.2008</b>";
+
+        case "ask_location":
+            return "Men <b>O‘zbekistonda</b>man 🇺🇿";
+
+        case "about":
+            return "Men Nuronman 🤖. Sun’iy intellektman, matematikani yechaman va insondek suhbatlashaman.";
+
+        case "math":
+            try{
+                const expr = sanitizeExpression(obj.expression);
+                const result = safeEval(expr);
+                return `✅ Javob: <b>${result}</b>`;
+            }catch{
+                return "🤔 Bu misolni yecha olmadim.";
+            }
+
+        default:
+            return "Tushunmadim 🤔 Yana boshqacha yozib ko‘ring.";
+    }
+}
+
+// --- SEND ---
+function sendMessage(){
+    const text = input.value.trim();
+    if(!text) return;
+
+    appendUser(text);
+    input.value = "";
+    appendTyping();
+
+    setTimeout(()=>{
+        removeTyping();
+        const intent = analyzeIntent(text);
+        const reply = generateResponse(intent);
+        appendBot(reply);
+    }, 500);
+}
+
+input.addEventListener("keydown", e=>{
+    if(e.key === "Enter") sendMessage();
+});
+
+let knowledge = {};
+
+// FILE O‘QISH
+document.getElementById("fileInput").addEventListener("change", function(){
+    const file = this.files[0];
+    if(!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(e){
+        const lines = e.target.result.split("\n");
+        lines.forEach(line=>{
+            if(line.includes("=")){
+                const [q,a] = line.split("=");
+                knowledge[q.trim().toLowerCase()] = a.trim();
+            }
+        });
+        appendBot("📚 Fayldagi bilimlar yuklandi!");
+    };
+    reader.readAsText(file);
+});
+
+// KNOWLEDGE DAN JAVOB TOPISH
+function searchKnowledge(text){
+    text = text.toLowerCase();
+    for(const key in knowledge){
+        if(text.includes(key)){
+            return knowledge[key];
+        }
+    }
+    return null;
+}
+
+
+   const responses = {
+  // ===== SALOMLASHUV =====
+  salom: [
+    "Salom 😊",
+    "Assalomu alaykum!",
+    "Salom, yaxshimisan?",
+    "Salom 🙂 qanday yordam bera olaman?"
+  ],
+  assalomu: [
+    "Va alaykum assalom 🤝",
+    "Assalomu alaykum 😊"
+  ],
+  hi: ["Salom 👋"],
+  hello: ["Salom 👋"],
+
+  // ===== AHVOL =====
+  qalaysan: [
+    "Yaxshiman 😄 o‘zingchi?",
+    "Zo‘rman, rahmat!",
+    "Yaxshi 🙂"
+  ],
+  qalesan: [
+    "Yaxshiman 😄",
+    "Rahmat, zo‘r!"
+  ],
+  yaxshimisan: [
+    "Ha, yaxshiman 😊",
+    "Alhamdulillah yaxshi"
+  ],
+  ahvoling: [
+    "Yaxshi, rahmat so‘raganing uchun 🙂"
+  ],
+
+  // ===== YAXSHI SO‘ZLAR =====
+  zor: [
+    "Rahmat 😍",
+    "Zo‘r eshitildi!"
+  ],
+  ajoyib: [
+    "Buni eshitib xursand bo‘ldim 😄"
+  ],
+  super: [
+    "Super! 🔥"
+  ],
+  gapyoq: [
+    "Rahmat, harakat qilyapman 😊"
+  ],
+  barakalla: [
+    "Rahmat 😇"
+  ],
+
+  // ===== SALBIY =====
+  yomon: [
+    "Tushundim 🤔 tuzatamiz",
+    "Xafa bo‘lmang, yaxshilaymiz"
+  ],
+  yoqmadi: [
+    "Nimasi yoqmadi? Ayting",
+    "Nimadur xato kettimi ?",
+    "biron muammo bormi ?",
+    "ha uzur sorayman keling to'girlaymiz😄"
+    
+  ],
+  xato: [
+    "Xatoni tuzatishga harakat qilaman",
+    "ha adashibman uzur janob😄",
+    "togri bazi joylar xato keling tuzatamiz !"
+    
+  ],
+
+  // ===== RAHMAT =====
+  rahmat: [
+    "Arzimaydi 😊",
+    "Doim yordam beraman 🤝",
+    "hursandman yana yordam kerak bolsa bemalol yozavering omad !",
+    "aha 😄 Arzimaydi omad"
+  ],
+  raxmat: [
+    "Arzimaydi 🙂"
+  ],
+  tashakkur: [
+    "Marhamat 😄"
+  ],
+
+  // ===== HAQORAT =====
+  ahmoq: [
+    "uzur men haqoratli so'zlarni oqiy olmayman 🙂"
+  ],
+  tentak: [
+    "Keling, muloyim gaplashamiz",
+  ],
+  jinni: [
+    "Men yordam berish uchunman 😊"
+  ],
+  idiot: [
+    "Bunday so‘zlarni tushunmayman 🙂"
+  ],
+
+  // ===== SHAXSIY =====
+  isming: [
+    "Mening ismim <b>Nuron</b> 🤖"
+  ],
+  kimsan: [
+    "Men sun’iy intellektman, ismim Nuron"
+  ],
+  nuron: [
+    "Ha, men Nuronman 😊",
+    "ha bu men qanday yordam beray 😀"
+  ],
+  seni: [
+    "Savolingizni aniqroq yozing 🙂"
+  ],
+
+  // ===== YARATUVCHI =====
+  seni, kim, yaratgan: [
+    "Meni yaratgan inson <b>Azamatov Azizbek</b>"
+  ],
+  kimyaratgan: [
+    "Azamatov Azizbek yaratgan"
+  ],
+
+  // ===== TUG‘ILGAN =====
+  yili: [
+    "Mening sanam: <b>02.08.2008</b>",
+    "men 10.12.2025 yil yaratilganman 😀"
+  ],
+  tugilgan: [
+    "02.08.2008 yilda yaratilganman"
+  ],
+
+  // ===== JOY =====
+  qayerda: [
+    "Men <b>O‘zbekistonda</b> 🇺🇿"
+  ],
+  qayerdansan: [
+    "O‘zbekistondanman 🇺🇿"
+  ],
+
+  // ===== SAVOL =====
+  nima: [
+    "Aniqroq savol bering 🙂"
+  ],
+  nega: [
+    "Sababini tushuntirib beraman, davom eting"
+  ],
+  qachon: [
+    "Qaysi vaqt haqida so‘rayapsiz?"
+  ],
+  qanday: [
+    "Qanday qilib ekanini ayting, tushuntiraman",
+    "Odii keling tushuntiraman 😀"
+  ],
+
+  // ===== XAYRLASHUV =====
+  hayr: [
+    "Xayr 👋 Yana kutaman!",
+    "Omad 😊",
+    "bye bye😀"
+  ],
+  korishamiz: [
+    "Albatta! 😄"
+  ],
+  yaxshiqol: [
+    "Yaxshi qol 👋"
+  ]
+};
+ 
+
+</script>
+
+
+</body>
+</html>
